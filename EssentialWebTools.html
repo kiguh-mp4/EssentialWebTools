@@ -272,6 +272,7 @@
                         <option value="url">URL Encode</option>
                         <option value="unicode">Unicode Escape</option>
                         <option value="base64">Base64</option>
+                        <option value="base64_comp">Base64（圧縮）</option>
                         <option value="ascii">ASCII</option>
                         <option value="json">Json整形</option>
                         <option value="sort">並び替え</option>
@@ -1004,6 +1005,44 @@ ${key}[func(x)]: 任意の関数を実行
             alert("HTMLをクリップボードにコピーしました");
         }
 
+        async function compressToBase64(str) {
+            const encoder = new TextEncoder();
+            const data = encoder.encode(str);
+
+            const stream = new Blob([data])
+                .stream()
+                .pipeThrough(new CompressionStream("gzip"));
+
+            const compressed = await new Response(stream).arrayBuffer();
+
+            const bytes = new Uint8Array(compressed);
+            let binary = "";
+
+            for (const byte of bytes) {
+                binary += String.fromCharCode(byte);
+            }
+
+            return btoa(binary);
+        }
+
+        async function decompressFromBase64(base64) {
+            const binary = atob(base64);
+            const bytes = new Uint8Array(binary.length);
+
+            for (let i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i);
+            }
+
+            const stream = new Blob([bytes])
+                .stream()
+                .pipeThrough(new DecompressionStream("gzip"));
+
+            const decompressed = await new Response(stream).arrayBuffer();
+
+            return new TextDecoder().decode(decompressed);
+        }
+
+
         //初期化
         if (true) {
             document.querySelectorAll("a").forEach(a => {
@@ -1031,7 +1070,43 @@ ${key}[func(x)]: 任意の関数を実行
             }
             document.body.style.backgroundSize = "cover";
 
-            (async () => await keepScreenOn())();
+            (async () => {
+                await keepScreenOn();
+
+                const params = Object.fromEntries(new URLSearchParams(window.location.search));
+                const optInput = $("#text-exchange-option");
+                const exInput1 = $("#text-exchange-input1");
+                const reInput1 = $("#regex-processor-input1");
+                const reInput2 = $("#regex-processor-input2");
+                const reInput3 = $("#regex-processor-input3");
+                const inputs = [optInput, exInput1, reInput1, reInput2, reInput3];
+
+                for (let i = 0; i < inputs.length; i++) {
+                    const data = params["data" + i];
+                    if (data) {
+                        try {
+                            inputs[i].value = await decompressFromBase64(data);
+                        } catch {
+                            inputs[i].value = data;
+                        }
+                        inputs[i].dispatchEvent(new Event("input", {
+                            bubbles: true
+                        }));
+                    }
+
+                    inputs[i].addEventListener("change", async e => {
+                        const i = inputs.indexOf(e.target);
+
+                        if (e.target.tagName.toLowerCase() == "select") {
+                            params["data" + i] = e.target.value;
+                        } else {
+                            params["data" + i] = await compressToBase64(e.target.value);
+                        }
+
+                        history.replaceState(null, "", "?" + new URLSearchParams(params))
+                    });
+                }
+            })();
         }
 
         //文字列変換
@@ -1061,7 +1136,7 @@ ${key}[func(x)]: 任意の関数を実行
                     saveButton.hidden = true;
                 }
             });
-            input1.addEventListener("input", () => {
+            input1.addEventListener("input", async () => {
                 try {
                     switch (option.value) {
                         case "url":
@@ -1073,6 +1148,8 @@ ${key}[func(x)]: 任意の関数を実行
                         case "base64":
                             input2.value = utf8ToBase64(input1.value);
                             break;
+                        case "base64_comp":
+                            input2.value = await compressToBase64(input1.value);
                             break;
                         case "ascii":
                             input2.value = input1.value.split(",").map(code => String.fromCharCode(Number(code))).join("");
@@ -1126,7 +1203,7 @@ ${key}[func(x)]: 任意の関数を実行
                     console.log(e);
                 }
             });
-            input2.addEventListener("input", () => {
+            input2.addEventListener("input", async () => {
                 try {
                     switch (option.value) {
                         case "url":
@@ -1141,6 +1218,9 @@ ${key}[func(x)]: 任意の関数を実行
                             break;
                         case "base64":
                             input1.value = base64ToUtf8(input2.value);
+                            break;
+                        case "base64_comp":
+                            input1.value = await decompressFromBase64(input2.value);
                             break;
                         case "json":
                             const obj = JSON.parse(input2.value);
@@ -1164,7 +1244,7 @@ ${key}[func(x)]: 任意の関数を実行
             const button2 = $("#regex-extract-button");
 
             const func = (match, ...args) => {
-                const groups = isPlainObject(args.at(-1)) ? args.at(-1) : {};
+                const groups = args[0].groups ?? args.at(-1);
                 let template = input2.value
 
                 template = template.replace(/\$\{(?<key>.+?)\}(\[(?<cmd>.+)\])?/g, (x, ...y) => {
@@ -1204,7 +1284,7 @@ ${key}[func(x)]: 任意の関数を実行
 
             button2.addEventListener("click", () => {
                 try {
-                    input4.value = [...input3.value.matchAll(RegExp(input1.value, "g"))].map(x => func(x[0], ...x)).join("\n");
+                    input4.value = [...input3.value.matchAll(RegExp(input1.value, "g"))].map(x => func(x[0], x)).join("\n");
                 } catch (e) {
                     input4.value = e;
                 }
